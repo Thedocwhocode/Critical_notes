@@ -1,0 +1,614 @@
+openapi: "3.0.3"
+info:
+  title: Critical Notes API
+  description: |
+    REST API para o módulo de Notes do critical_br, baseada no formato de documentos AppFlowy (AGPL-3).
+
+    Expõe operações de documento e bloco compatíveis com o schema definido em `docs/format/document-schema.md`.
+
+    O formato de documento usa a representação **Tree** (aninhada) nas respostas e aceita tanto
+    Tree quanto operações de bloco individuais nas requisições de escrita.
+  version: "1.0.0"
+  license:
+    name: AGPL-3.0
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+
+servers:
+  - url: /api/v1
+    description: Servidor local de desenvolvimento
+
+tags:
+  - name: documents
+    description: Operações de documento (CRUD)
+  - name: blocks
+    description: Operações de bloco dentro de um documento
+  - name: export
+    description: Exportação em diferentes formatos
+  - name: snapshots
+    description: Histórico de versões
+
+paths:
+  /documents/:
+    post:
+      tags: [documents]
+      summary: Criar novo documento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDocumentRequest"
+            examples:
+              empty:
+                summary: Documento em branco
+                value:
+                  title: "Novo documento"
+              with_content:
+                summary: Documento com conteúdo inicial
+                value:
+                  title: "Reunião 2024"
+                  content:
+                    type: page
+                    data: {}
+                    children:
+                      - type: heading
+                        data:
+                          level: 1
+                          delta: [{ insert: "Reunião de planejamento" }]
+      responses:
+        "201":
+          description: Documento criado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /documents/{id}/:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+
+    get:
+      tags: [documents]
+      summary: Obter documento completo
+      description: Retorna o documento no formato Tree (aninhado).
+      responses:
+        "200":
+          description: Documento encontrado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      tags: [documents]
+      summary: Atualizar metadados do documento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDocumentRequest"
+      responses:
+        "200":
+          description: Documento atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    delete:
+      tags: [documents]
+      summary: Deletar documento
+      responses:
+        "204":
+          description: Documento deletado
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /documents/{id}/blocks/:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+
+    post:
+      tags: [blocks]
+      summary: Inserir bloco no documento
+      description: |
+        Insere um novo bloco. O campo `prev_id` define após qual bloco inserir
+        dentro do pai. Se `prev_id` for nulo, insere no início.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InsertBlockRequest"
+            examples:
+              paragraph:
+                summary: Inserir parágrafo
+                value:
+                  parent_id: "block-page-id"
+                  prev_id: "block-heading-id"
+                  block:
+                    ty: paragraph
+                    data:
+                      delta: [{ insert: "Novo parágrafo" }]
+              heading:
+                summary: Inserir heading H2
+                value:
+                  parent_id: "block-page-id"
+                  prev_id: null
+                  block:
+                    ty: heading
+                    data:
+                      level: 2
+                      delta: [{ insert: "Nova seção" }]
+      responses:
+        "201":
+          description: Bloco inserido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /documents/{id}/blocks/{block_id}/:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/BlockId"
+
+    patch:
+      tags: [blocks]
+      summary: Atualizar bloco
+      description: |
+        Atualiza os dados de um bloco existente. Para texto, usar `delta` como
+        lista de operações Quill. Para outros campos, enviar apenas o que mudou em `data`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBlockRequest"
+            examples:
+              update_text:
+                summary: Atualizar texto de parágrafo
+                value:
+                  data:
+                    delta:
+                      - insert: "Texto atualizado"
+                        attributes:
+                          bold: true
+              check_todo:
+                summary: Marcar todo como concluído
+                value:
+                  data:
+                    checked: true
+      responses:
+        "200":
+          description: Bloco atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    delete:
+      tags: [blocks]
+      summary: Deletar bloco
+      description: Deleta o bloco e todos os seus filhos recursivamente.
+      responses:
+        "204":
+          description: Bloco deletado
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /documents/{id}/blocks/move/:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+
+    post:
+      tags: [blocks]
+      summary: Mover bloco para outra posição
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoveBlockRequest"
+            example:
+              block_id: "block-para-id"
+              new_parent_id: "block-page-id"
+              prev_id: "block-heading-id"
+      responses:
+        "200":
+          description: Bloco movido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /documents/{id}/export/:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+
+    get:
+      tags: [export]
+      summary: Exportar documento
+      parameters:
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [json, html, text, markdown]
+          example: html
+      responses:
+        "200":
+          description: Documento exportado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format:
+                    type: string
+                    enum: [json, html, text, markdown]
+                  content:
+                    type: string
+                    description: Conteúdo exportado como string
+            text/html:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /documents/{id}/snapshots/:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+
+    get:
+      tags: [snapshots]
+      summary: Listar snapshots do documento
+      responses:
+        "200":
+          description: Lista de snapshots
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  snapshots:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SnapshotMeta"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /documents/{id}/snapshots/{snapshot_id}/:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - name: snapshot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      tags: [snapshots]
+      summary: Obter snapshot específico
+      responses:
+        "200":
+          description: Snapshot encontrado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  parameters:
+    DocumentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: UUID do documento
+
+    BlockId:
+      name: block_id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: ID do bloco
+
+  schemas:
+    # ─── Delta ──────────────────────────────────────────────────────────────
+    DeltaOp:
+      type: object
+      required: [insert]
+      properties:
+        insert:
+          type: string
+          description: Texto a inserir
+        attributes:
+          type: object
+          description: Formatação aplicada ao trecho
+          properties:
+            bold:
+              type: boolean
+            italic:
+              type: boolean
+            underline:
+              type: boolean
+            strikethrough:
+              type: boolean
+            code:
+              type: boolean
+            href:
+              type: string
+              format: uri
+            font_color:
+              type: string
+              description: 'Cor em formato CSS ou hex (ex: "rgb(0,0,0)" ou "0xff8427e0")'
+            bg_color:
+              type: string
+              description: 'Cor de fundo (ex: "0x4dffeb3b")'
+            formula:
+              type: boolean
+              description: "True para math inline"
+      example:
+        insert: "texto em negrito"
+        attributes:
+          bold: true
+
+    Delta:
+      type: array
+      items:
+        $ref: "#/components/schemas/DeltaOp"
+      example:
+        - insert: "Olá "
+        - insert: "mundo"
+          attributes:
+            bold: true
+
+    # ─── Block ──────────────────────────────────────────────────────────────
+    BlockType:
+      type: string
+      enum:
+        - page
+        - paragraph
+        - heading
+        - bulleted_list
+        - numbered_list
+        - todo_list
+        - toggle_list
+        - quote
+        - callout
+        - code
+        - image
+        - math_equation
+        - divider
+
+    BlockData:
+      type: object
+      description: |
+        Campos variam conforme o tipo de bloco.
+        - Blocos de texto (paragraph, heading, listas, quote, callout, code): campo `delta`
+        - heading: adiciona `level` (1-3)
+        - todo_list: adiciona `checked` (bool)
+        - callout: adiciona `icon` (emoji string)
+        - code: adiciona `language` (string)
+        - image: `url`, `width`, `height`, `align`
+        - math_equation: `formula`
+        - divider: sem campos
+
+    BlockNode:
+      type: object
+      required: [type]
+      properties:
+        type:
+          $ref: "#/components/schemas/BlockType"
+        data:
+          $ref: "#/components/schemas/BlockData"
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/BlockNode"
+      example:
+        type: paragraph
+        data:
+          delta:
+            - insert: "Exemplo de parágrafo"
+        children: []
+
+    BlockWithId:
+      allOf:
+        - $ref: "#/components/schemas/BlockNode"
+        - type: object
+          properties:
+            id:
+              type: string
+              description: ID único do bloco
+
+    # ─── Document ────────────────────────────────────────────────────────────
+    DocumentResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        owner_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        content:
+          $ref: "#/components/schemas/BlockNode"
+      example:
+        id: "550e8400-e29b-41d4-a716-446655440000"
+        title: "Meu documento"
+        owner_id: "user-123"
+        created_at: "2024-01-15T10:00:00Z"
+        updated_at: "2024-01-15T11:30:00Z"
+        content:
+          type: page
+          data: {}
+          children:
+            - type: heading
+              data:
+                level: 1
+                delta:
+                  - insert: "Meu documento"
+
+    CreateDocumentRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        content:
+          $ref: "#/components/schemas/BlockNode"
+          description: Conteúdo inicial opcional (formato Tree)
+
+    UpdateDocumentRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 255
+
+    # ─── Block Operations ────────────────────────────────────────────────────
+    InsertBlockRequest:
+      type: object
+      required: [parent_id, block]
+      properties:
+        parent_id:
+          type: string
+          description: ID do bloco pai
+        prev_id:
+          type: string
+          nullable: true
+          description: ID do bloco anterior no mesmo nível (null = inserir no início)
+        block:
+          type: object
+          required: [ty, data]
+          properties:
+            ty:
+              $ref: "#/components/schemas/BlockType"
+            data:
+              $ref: "#/components/schemas/BlockData"
+
+    UpdateBlockRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/BlockData"
+
+    MoveBlockRequest:
+      type: object
+      required: [block_id, new_parent_id]
+      properties:
+        block_id:
+          type: string
+        new_parent_id:
+          type: string
+        prev_id:
+          type: string
+          nullable: true
+          description: Inserir após este bloco (null = início)
+
+    BlockResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        document_id:
+          type: string
+          format: uuid
+        block:
+          $ref: "#/components/schemas/BlockWithId"
+
+    # ─── Snapshot ────────────────────────────────────────────────────────────
+    SnapshotMeta:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        document_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+
+  responses:
+    BadRequest:
+      description: Requisição inválida
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              details:
+                type: object
+
+    Unauthorized:
+      description: Não autenticado
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+
+    NotFound:
+      description: Recurso não encontrado
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - bearerAuth: []
